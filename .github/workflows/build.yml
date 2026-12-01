@@ -9,7 +9,6 @@ jobs:
 
       - name: Unzip project
         run: |
-          sudo apt-get install -y unzip
           unzip -q -o ./*.zip -d project
           GRADLEW=$(find project -name gradlew | head -n1)
           echo "PROJECT_DIR=$(dirname "$GRADLEW")" >> $GITHUB_ENV
@@ -19,10 +18,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install NDK
-        run: sdkmanager "ndk;25.1.8937393" "platforms;android-36"
+      - name: Install NDK and platform
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.1.8937393" "platforms;android-36"
 
       - name: Build
         working-directory: ${{ env.PROJECT_DIR }}
@@ -33,7 +32,7 @@ jobs:
       - name: Extract libs and dex
         run: |
           mkdir out && cd out
-          APK=$(find ../${{ env.PROJECT_DIR }} -name app-debug.apk | head -n1)
+          APK=$(find $GITHUB_WORKSPACE/${{ env.PROJECT_DIR }} -name app-debug.apk | head -n1)
           unzip -q "$APK" 'lib/*' 'classes*.dex'
           cp "$APK" .
 
