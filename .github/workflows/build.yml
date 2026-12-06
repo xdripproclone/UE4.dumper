@@ -1,42 +1,75 @@
-name: Build Dumper
-on: [workflow_dispatch, push]
+name: MobileDumper-7 Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'MobileDumper-7.zip'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Unzip project
+      - name: Install tools
         run: |
-          unzip -q -o ./*.zip -d project
-          GRADLEW=$(find project -name gradlew | head -n1)
-          echo "PROJECT_DIR=$(dirname "$GRADLEW")" >> $GITHUB_ENV
+          sudo apt-get update
+          sudo apt-get install -y unzip cmake ninja-build git
 
-      - uses: actions/setup-java@v4
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
         with:
-          distribution: temurin
-          java-version: 21
+          ndk-version: r27c
+          add-to-path: true
 
-      - name: Install NDK and platform
+      - name: Extract MobileDumper-7.zip
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.1.8937393" "platforms;android-36"
+          mkdir -p source
+          unzip -q MobileDumper-7.zip -d source
 
-      - name: Build
-        working-directory: ${{ env.PROJECT_DIR }}
+          SRC=$(find source -name CMakeLists.txt \
+            -print -quit | xargs dirname)
+
+          echo "SRC=$SRC" >> $GITHUB_ENV
+          echo "Source: $SRC"
+
+      - name: Download KittyMemoryEx
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          git clone --depth 1 \
+            https://github.com/MJx0/KittyMemoryEx.git \
+            "$SRC/libs/KittyMemoryEx"
 
-      - name: Extract libs and dex
+      - name: Build ARM64 Library
         run: |
-          mkdir out && cd out
-          APK=$(find $GITHUB_WORKSPACE/${{ env.PROJECT_DIR }} -name app-debug.apk | head -n1)
-          unzip -q "$APK" 'lib/*' 'classes*.dex'
-          cp "$APK" .
+          cd "$SRC"
+          chmod +x build.sh
+          ./build.sh --platform android \
+            --target lib --build release --arch arm64
 
-      - uses: actions/upload-artifact@v4
+      - name: Build ARM64 Executable
+        run: |
+          cd "$SRC"
+          ./build.sh --platform android \
+            --target exe --build release --arch arm64
+
+      - name: Build ARM32 Executable
+        run: |
+          cd "$SRC"
+          ./build.sh --platform android \
+            --target exe --build release --arch arm32
+
+      - name: Upload Build Files
+        uses: actions/upload-artifact@v4
         with:
-          name: dumper
-          path: out/
+          name: MobileDumper-7-Android
+          path: |
+            ${{ env.SRC }}/builds/android/
+          if-no-files-found: error
+          retention-days: 14
