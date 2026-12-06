@@ -1,114 +1,53 @@
-name: MobileDumper-7 Android Build
+name: Build UE4Dump3r (arm64)
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main, master]
-
-permissions:
-  contents: read
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: lib
-            arch: arm64
-          - target: exe
-            arch: arm64
-          - target: exe
-            arch: arm32
-
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find ZIP archive
-        id: archive
-        shell: bash
+      - name: Unzip project
         run: |
-          ZIP=""
+          mkdir -p work
+          ZIP=$(ls -1 *.zip | head -n1)
+          echo "Unzipping: $ZIP"
+          unzip -q -o "$ZIP" -d work
 
-          for name in MobileDumper-7.zip MobileDumper-7-main.zip; do
-            if [ -f "$name" ]; then
-              ZIP="$name"
-              break
-            fi
-          done
-
-          if [ -z "$ZIP" ]; then
-            ZIP=$(find . -type f \
-              -iname '*MobileDumper*.zip' \
-              -not -path './.git/*' | head -n 1)
-          fi
-
-          if [ -z "$ZIP" ]; then
-            echo "ERROR: MobileDumper ZIP not found!"
-            find . -maxdepth 3 -type f
-            exit 1
-          fi
-
-          echo "Found: $ZIP"
-          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-
-      - name: Install dependencies
+      - name: Locate jni folder
+        id: find
         run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip cmake ninja-build git
+          APPMK=$(find work -name Application.mk -path '*jni*' | head -n1)
+          JNI=$(dirname "$APPMK")
+          echo "jni=$JNI" >> "$GITHUB_OUTPUT"
+          echo "JNI folder: $JNI"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup NDK r25c
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r25c
 
-      - name: Install NDK
+      - name: Build with ndk-build
+        working-directory: ${{ steps.find.outputs.jni }}
         run: |
-          sdkmanager --install "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "${{ steps.ndk.outputs.ndk-path }}/ndk-build" -B \
+            NDK_PROJECT_PATH=. \
+            NDK_APPLICATION_MK=./Application.mk \
+            -j"$(nproc)"
 
-      - name: Extract ZIP
+      - name: Copy build output
         run: |
-          mkdir -p source
-          unzip -q "${{ steps.archive.outputs.zip }}" -d source
+          mkdir -p out
+          cp "${{ steps.find.outputs.jni }}"/libs/arm64-v8a/* out/
+          ls -lh out
 
-          SRC=$(find "$GITHUB_WORKSPACE/source" \
-            -name CMakeLists.txt -print -quit)
-
-          if [ -z "$SRC" ]; then
-            echo "CMakeLists.txt not found!"
-            exit 1
-          fi
-
-          SRC=$(dirname "$SRC")
-          echo "SRC=$SRC" >> "$GITHUB_ENV"
-          echo "Project: $SRC"
-
-      - name: Download Android dependency
-        run: |
-          git clone --depth 1 \
-            https://github.com/MJx0/KittyMemoryEx.git \
-            "$SRC/libs/KittyMemoryEx"
-
-          test -f "$SRC/libs/KittyMemoryEx/KittyMemoryEx/KittyUtils.hpp"
-
-      - name: Build
-        run: |
-          cd "$SRC"
-          chmod +x build.sh
-
-          ./build.sh \
-            --platform android \
-            --target "${{ matrix.target }}" \
-            --build release \
-            --arch "${{ matrix.arch }}"
-
-      - name: Upload APK-independent binaries
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MobileDumper7-${{ matrix.target }}-${{ matrix.arch }}
-          path: |
-            ${{ env.SRC }}/builds/android/${{ matrix.target }}/release/${{ matrix.arch }}/*
-          if-no-files-found: error
-          retention-days: 14
+          name: UE4Dump3r-arm64
+          path: out/*
