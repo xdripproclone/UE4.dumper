@@ -3,73 +3,112 @@ name: MobileDumper-7 Android Build
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'MobileDumper-7.zip'
-      - '.github/workflows/build.yml'
+    branches: [main, master]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: lib
+            arch: arm64
+          - target: exe
+            arch: arm64
+          - target: exe
+            arch: arm32
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Find ZIP archive
+        id: archive
+        shell: bash
+        run: |
+          ZIP=""
+
+          for name in MobileDumper-7.zip MobileDumper-7-main.zip; do
+            if [ -f "$name" ]; then
+              ZIP="$name"
+              break
+            fi
+          done
+
+          if [ -z "$ZIP" ]; then
+            ZIP=$(find . -type f \
+              -iname '*MobileDumper*.zip' \
+              -not -path './.git/*' | head -n 1)
+          fi
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: MobileDumper ZIP not found!"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "Found: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip cmake ninja-build git
 
-      - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r27c
-          add-to-path: true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Extract MobileDumper-7.zip
+      - name: Install NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Extract ZIP
         run: |
           mkdir -p source
-          unzip -q MobileDumper-7.zip -d source
+          unzip -q "${{ steps.archive.outputs.zip }}" -d source
 
-          SRC=$(find source -name CMakeLists.txt \
-            -print -quit | xargs dirname)
+          SRC=$(find "$GITHUB_WORKSPACE/source" \
+            -name CMakeLists.txt -print -quit)
 
-          echo "SRC=$SRC" >> $GITHUB_ENV
-          echo "Source: $SRC"
+          if [ -z "$SRC" ]; then
+            echo "CMakeLists.txt not found!"
+            exit 1
+          fi
 
-      - name: Download KittyMemoryEx
+          SRC=$(dirname "$SRC")
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "Project: $SRC"
+
+      - name: Download Android dependency
         run: |
           git clone --depth 1 \
             https://github.com/MJx0/KittyMemoryEx.git \
             "$SRC/libs/KittyMemoryEx"
 
-      - name: Build ARM64 Library
+          test -f "$SRC/libs/KittyMemoryEx/KittyMemoryEx/KittyUtils.hpp"
+
+      - name: Build
         run: |
           cd "$SRC"
           chmod +x build.sh
-          ./build.sh --platform android \
-            --target lib --build release --arch arm64
 
-      - name: Build ARM64 Executable
-        run: |
-          cd "$SRC"
-          ./build.sh --platform android \
-            --target exe --build release --arch arm64
+          ./build.sh \
+            --platform android \
+            --target "${{ matrix.target }}" \
+            --build release \
+            --arch "${{ matrix.arch }}"
 
-      - name: Build ARM32 Executable
-        run: |
-          cd "$SRC"
-          ./build.sh --platform android \
-            --target exe --build release --arch arm32
-
-      - name: Upload Build Files
+      - name: Upload APK-independent binaries
         uses: actions/upload-artifact@v4
         with:
-          name: MobileDumper-7-Android
+          name: MobileDumper7-${{ matrix.target }}-${{ matrix.arch }}
           path: |
-            ${{ env.SRC }}/builds/android/
+            ${{ env.SRC }}/builds/android/${{ matrix.target }}/release/${{ matrix.arch }}/*
           if-no-files-found: error
           retention-days: 14
